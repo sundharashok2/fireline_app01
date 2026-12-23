@@ -21,6 +21,13 @@
     playTimer: null,
     seed: 42,
     fireSeed: 101,
+    // Blackout demo tour state
+    tourRunning: false,
+    tourStepIdx: 0,
+    tourTimer: null,
+    tourPulseTimers: [],
+    tourToken: 0,
+    apiReachable: true,
     // Reconstructed per-cell display state at current frameIdx
     cellState: new Uint8Array(64 * 64), // 0 unburned, 1 burning, 2 burned
     cellAge: new Uint16Array(64 * 64),
@@ -91,6 +98,17 @@
     boReliabilityBox: document.getElementById("bo-reliability-box"),
     boConflictsBox: document.getElementById("bo-conflicts-box"),
     boQualityBox: document.getElementById("bo-quality-box"),
+    boPanelState: document.getElementById("bo-panel-state"),
+    boPanelReliability: document.getElementById("bo-panel-reliability"),
+    boPanelConflicts: document.getElementById("bo-panel-conflicts"),
+    btnBoTour: document.getElementById("btn-bo-tour"),
+    btnBoTourSkip: document.getElementById("btn-bo-tour-skip"),
+    btnBoTourStop: document.getElementById("btn-bo-tour-stop"),
+    boTourStatus: document.getElementById("bo-tour-status"),
+    tourCaptionBar: document.getElementById("tour-caption-bar"),
+    boWindShiftBanner: document.getElementById("bo-wind-shift-banner"),
+    boWindShiftText: document.getElementById("bo-wind-shift-text"),
+    boWindShiftArrows: document.getElementById("bo-wind-shift-arrows"),
   };
 
   // Offscreen 512x512 canvas (8 px per cell)
@@ -849,6 +867,249 @@
     }
   }
 
+  const BLACKOUT_TOUR_STEPS = [
+    { scenario: "CAL01", cutoff: 18 },
+    { scenario: "CAL01", cutoff: 30 },
+    { scenario: "CAL01", cutoff: 42 },
+    { scenario: "CAL01", cutoff: 54 },
+    { scenario: "CAL01", cutoff: 66 },
+    { scenario: "BLIND01", cutoff: 42 },
+  ];
+  const TOUR_STEP_MS = 6000;
+
+  function setTourControlsState() {
+    if (!el.btnBoTour) return;
+    el.btnBoTour.disabled = state.tourRunning || !state.apiReachable;
+    if (el.btnBoTourSkip) el.btnBoTourSkip.disabled = !state.tourRunning;
+    if (el.btnBoTourStop) el.btnBoTourStop.disabled = !state.tourRunning;
+  }
+
+  function clearTourTimers() {
+    if (state.tourTimer) {
+      clearTimeout(state.tourTimer);
+      state.tourTimer = null;
+    }
+    for (const tid of state.tourPulseTimers) {
+      clearTimeout(tid);
+    }
+    state.tourPulseTimers = [];
+  }
+
+  function pulseAndScrollPanel(panelEl) {
+    if (!panelEl) return;
+    [el.boPanelState, el.boPanelReliability, el.boPanelConflicts].forEach(function (p) {
+      if (p) p.classList.remove("panel-pulse");
+    });
+    void panelEl.offsetWidth;
+    panelEl.classList.add("panel-pulse");
+    if (typeof panelEl.scrollIntoView === "function") {
+      panelEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }
+
+  function hideTourCaption() {
+    if (el.tourCaptionBar) {
+      el.tourCaptionBar.classList.add("hidden");
+      el.tourCaptionBar.textContent = "";
+    }
+  }
+
+  function setTourUnavailable(reason) {
+    state.apiReachable = false;
+    stopBlackoutTour(false);
+    if (el.boTourStatus) {
+      el.boTourStatus.className = "tour-status-error";
+      el.boTourStatus.textContent = `Demo tour disabled: API unreachable (${reason}).`;
+      el.boTourStatus.classList.remove("hidden");
+    }
+    if (el.tourCaptionBar) {
+      el.tourCaptionBar.classList.remove("hidden");
+      el.tourCaptionBar.textContent = `Demo tour unavailable: ${reason}`;
+    }
+    setTourControlsState();
+  }
+
+  function stopBlackoutTour(clearCaption = true) {
+    state.tourToken += 1;
+    state.tourRunning = false;
+    clearTourTimers();
+    [el.boPanelState, el.boPanelReliability, el.boPanelConflicts].forEach(function (p) {
+      if (p) p.classList.remove("panel-pulse");
+    });
+    if (clearCaption) hideTourCaption();
+    setTourControlsState();
+  }
+
+  async function runTourStep(idx, token) {
+    if (!state.tourRunning || token !== state.tourToken) return;
+    if (idx >= BLACKOUT_TOUR_STEPS.length) {
+      state.tourRunning = false;
+      clearTourTimers();
+      if (el.tourCaptionBar) {
+        el.tourCaptionBar.classList.remove("hidden");
+        el.tourCaptionBar.textContent = "Demo tour finished (CAL01 steps 18→66, BLIND01 step 42).";
+      }
+      setTourControlsState();
+      return;
+    }
+
+    state.tourStepIdx = idx;
+    const step = BLACKOUT_TOUR_STEPS[idx];
+    const total = BLACKOUT_TOUR_STEPS.length;
+
+    el.boScenario.value = step.scenario;
+    el.boCutoff.value = String(step.cutoff);
+    if (el.tourCaptionBar) {
+      el.tourCaptionBar.classList.remove("hidden");
+      el.tourCaptionBar.textContent = `Tour ${idx + 1}/${total}: Loading ${step.scenario} · Step ${step.cutoff}...`;
+    }
+
+    const ok = await loadBlackoutCheckpoint();
+    if (!ok || !state.tourRunning || token !== state.tourToken) return;
+
+    if (map && state.bounds) {
+      map.fitBounds(state.bounds, { padding: [26, 26], animate: true });
+    }
+
+    const bo = state.blackoutData;
+    if (bo && el.tourCaptionBar) {
+      const cov = bo.coverage_counts || {};
+      const blackoutCells = Number(cov.blackout ?? 0);
+      const observedCells = Number(cov.observed ?? 0);
+      const conflictsCnt = Array.isArray(bo.conflicts) ? bo.conflicts.length : 0;
+      const expBurn = Array.isArray(bo.p_burning_now)
+        ? bo.p_burning_now.reduce((a, b) => a + b, 0)
+        : 0;
+      const expNew60 = Array.isArray(bo.p_new_60)
+        ? bo.p_new_60.reduce((a, b) => a + b, 0)
+        : 0;
+      const sensorSummary = observedCells > 0
+        ? `sensors ${observedCells} observed`
+        : "no sensor coverage";
+
+      el.tourCaptionBar.classList.remove("hidden");
+      el.tourCaptionBar.textContent = "";
+      const titleEl = document.createElement("strong");
+      titleEl.textContent = `${bo.scenario_id} · Step ${bo.cutoff_step}`;
+      el.tourCaptionBar.appendChild(titleEl);
+      el.tourCaptionBar.appendChild(
+        document.createTextNode(
+          ` (${idx + 1}/${total}): ${sensorSummary}, ${blackoutCells} blackout cells, ` +
+          `${conflictsCnt} conflicts · E[Burn] ${expBurn.toFixed(1)} ha, +60m ${expNew60.toFixed(1)} ha`
+        )
+      );
+    }
+
+    clearTourTimers();
+    pulseAndScrollPanel(el.boPanelState);
+    state.tourPulseTimers.push(setTimeout(function () {
+      if (state.tourRunning && token === state.tourToken) {
+        pulseAndScrollPanel(el.boPanelReliability);
+      }
+    }, 1850));
+    state.tourPulseTimers.push(setTimeout(function () {
+      if (state.tourRunning && token === state.tourToken) {
+        pulseAndScrollPanel(el.boPanelConflicts);
+      }
+    }, 3700));
+
+    state.tourTimer = setTimeout(function () {
+      runTourStep(idx + 1, token);
+    }, TOUR_STEP_MS);
+  }
+
+  function startBlackoutTour() {
+    if (!state.apiReachable) return;
+    if (state.mode !== "blackout") {
+      switchMode("blackout");
+    }
+    stopBlackoutTour(false);
+    if (el.boTourStatus) {
+      el.boTourStatus.classList.add("hidden");
+      el.boTourStatus.textContent = "";
+    }
+    state.tourRunning = true;
+    state.tourStepIdx = 0;
+    const token = state.tourToken;
+    setTourControlsState();
+    runTourStep(0, token);
+  }
+
+  function skipBlackoutTourStep() {
+    if (!state.tourRunning) return;
+    clearTourTimers();
+    state.tourToken += 1;
+    const token = state.tourToken;
+    runTourStep(state.tourStepIdx + 1, token);
+  }
+
+  function renderBlackoutWindShiftBanner(ws) {
+    if (!el.boWindShiftBanner || !el.boWindShiftText || !el.boWindShiftArrows) return;
+    if (!ws || !ws.detected) {
+      el.boWindShiftBanner.classList.add("hidden");
+      el.boWindShiftText.textContent = "";
+      el.boWindShiftArrows.textContent = "";
+      return;
+    }
+
+    const fromDeg = Math.round(Number(ws.from_deg || 0));
+    const toDeg = Math.round(Number(ws.to_deg || 0));
+    el.boWindShiftText.textContent =
+      `Wind shift detected: ${fromDeg} deg -> ${toDeg} deg (step ${ws.step_detected})`;
+    el.boWindShiftBanner.classList.remove("hidden");
+
+    // Draw old vs new direction arrow pair cleanly using SVG DOM elements
+    const svg = el.boWindShiftArrows;
+    const svgNs = "http://www.w3.org/2000/svg";
+    svg.textContent = "";
+
+    function addArrowDial(cx, cy, angleDeg, color, dashed) {
+      const circle = document.createElementNS(svgNs, "circle");
+      circle.setAttribute("cx", String(cx));
+      circle.setAttribute("cy", String(cy));
+      circle.setAttribute("r", "14");
+      circle.setAttribute("fill", "none");
+      circle.setAttribute("stroke", color);
+      circle.setAttribute("stroke-width", "1.2");
+      if (dashed) circle.setAttribute("stroke-dasharray", "3 2");
+      svg.appendChild(circle);
+
+      const g = document.createElementNS(svgNs, "g");
+      g.setAttribute("transform", `rotate(${angleDeg} ${cx} ${cy})`);
+
+      const shaft = document.createElementNS(svgNs, "line");
+      shaft.setAttribute("x1", String(cx));
+      shaft.setAttribute("y1", String(cy + 8));
+      shaft.setAttribute("x2", String(cx));
+      shaft.setAttribute("y2", String(cy - 7));
+      shaft.setAttribute("stroke", color);
+      shaft.setAttribute("stroke-width", "2.2");
+      shaft.setAttribute("stroke-linecap", "round");
+      g.appendChild(shaft);
+
+      const head = document.createElementNS(svgNs, "polygon");
+      head.setAttribute("points", `${cx},${cy - 11} ${cx - 4},${cy - 5} ${cx + 4},${cy - 5}`);
+      head.setAttribute("fill", color);
+      g.appendChild(head);
+
+      svg.appendChild(g);
+    }
+
+    addArrowDial(20, 20, Number(ws.from_deg || 0), "#94a3b8", true);
+
+    const arrowLabel = document.createElementNS(svgNs, "text");
+    arrowLabel.setAttribute("x", "46");
+    arrowLabel.setAttribute("y", "24");
+    arrowLabel.setAttribute("text-anchor", "middle");
+    arrowLabel.setAttribute("fill", "#fb923c");
+    arrowLabel.setAttribute("font-size", "12");
+    arrowLabel.setAttribute("font-weight", "700");
+    arrowLabel.textContent = "->";
+    svg.appendChild(arrowLabel);
+
+    addArrowDial(72, 20, Number(ws.to_deg || 0), "#22d3ee", false);
+  }
+
   async function loadBlackoutCheckpoint() {
     const scen = el.boScenario.value;
     const cutoff = Number(el.boCutoff.value);
@@ -859,6 +1120,12 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const bo = await resp.json();
       state.blackoutData = bo;
+      state.apiReachable = true;
+      if (el.boTourStatus && !state.tourRunning) {
+        el.boTourStatus.classList.add("hidden");
+        el.boTourStatus.textContent = "";
+      }
+      setTourControlsState();
 
       // Update ignition marker to C2015 in Cartesian Y-North coordinates
       if (ignitionMarker && bo.initial_ignition_xy) {
@@ -874,6 +1141,8 @@
       el.boStatWind.textContent = `${Math.round(bo.wind_toward_deg)}° (${bo.wind_speed_ms.toFixed(1)}m/s)`;
       el.boStatPackets.textContent = `${bo.leakage_audit.thermal.packets_used}`;
       el.boLeakageBadge.textContent = `Max Avail: ${bo.leakage_audit.thermal.max_available_step_used} <= ${cutoff}`;
+
+      renderBlackoutWindShiftBanner(bo.wind_shift);
 
       // "Why this decision?" briefing
       if (bo.decision_briefing) {
@@ -918,14 +1187,18 @@
 
       renderBlackoutCanvas();
       updateBlackoutUnitsOnMap(bo.containment.initial_plan);
+      return true;
     } catch (err) {
-      el.boBriefingBox.textContent = `Blackout load error: ${err.message}`;
+      el.boBriefingBox.textContent = `Blackout API unreachable: ${err.message}`;
+      setTourUnavailable(err.message);
+      return false;
     }
   }
 
   function switchMode(newMode) {
     state.mode = newMode;
     stopPlayback();
+    stopBlackoutTour(true);
     const isBo = newMode === "blackout";
     el.tabStandard.classList.toggle("active", !isBo);
     el.tabBlackout.classList.toggle("active", isBo);
@@ -953,6 +1226,9 @@
       el.basemapSelect.value = el.boBasemap.value;
       applyBasemap(el.boBasemap.value);
     });
+    if (el.btnBoTour) el.btnBoTour.addEventListener("click", startBlackoutTour);
+    if (el.btnBoTourSkip) el.btnBoTourSkip.addEventListener("click", skipBlackoutTourStep);
+    if (el.btnBoTourStop) el.btnBoTourStop.addEventListener("click", () => stopBlackoutTour(true));
 
     el.btnRun.addEventListener("click", runSimulationRequest);
     el.btnPause.addEventListener("click", stopPlayback);

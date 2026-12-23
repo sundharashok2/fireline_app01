@@ -248,10 +248,20 @@
               <option value="grid-only">Grid only (no tiles)</option>
             </select>
           </div>
+          <div class="btn-row">
+            <button id="btn-bo-tour" class="btn btn-accent">Demo tour</button>
+            <button id="btn-bo-tour-skip" class="btn btn-secondary" disabled>Skip</button>
+            <button id="btn-bo-tour-stop" class="btn btn-danger" disabled>Stop</button>
+          </div>
+          <p id="bo-tour-status" class="muted hidden"></p>
         </section>
 
-        <section class="panel-section">
+        <section id="bo-panel-state" class="panel-section">
           <h2>Checkpoint State &amp; Coverage</h2>
+          <div id="bo-wind-shift-banner" class="wind-shift-banner hidden" role="status">
+            <span id="bo-wind-shift-text"></span>
+            <svg id="bo-wind-shift-arrows" class="wind-shift-svg" viewBox="0 0 92 40" width="92" height="40" aria-label="Old vs new wind direction arrows"></svg>
+          </div>
           <div class="stats-grid">
             <div class="stat-card">
               <span class="stat-label">E[Burning]</span>
@@ -293,12 +303,12 @@
           <div id="bo-containment-box" class="benchmark-box"></div>
         </section>
 
-        <section class="panel-section">
+        <section id="bo-panel-reliability" class="panel-section">
           <h2>Source Reliability (CAL01)</h2>
           <div id="bo-reliability-box" class="dispatch-log"></div>
         </section>
 
-        <section class="panel-section">
+        <section id="bo-panel-conflicts" class="panel-section">
           <h2>Detected Sensor Conflicts</h2>
           <div id="bo-conflicts-box" class="dispatch-log"></div>
         </section>
@@ -318,6 +328,9 @@
       <div id="hover-hud" class="map-hud">
         <span class="hud-hint">Click inside cyan box to set ignition · Hover cells for telemetry</span>
       </div>
+
+      <!-- Blackout Demo Tour Caption Bar -->
+      <div id="tour-caption-bar" class="tour-caption hidden" aria-live="polite"></div>
 
       <!-- Compact Legend -->
       <div class="map-legend">

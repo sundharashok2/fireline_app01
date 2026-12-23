@@ -381,3 +381,94 @@ def test_adaption_cal01_evidence_script_offline_and_mocked(monkeypatch, tmp_path
     assert ev_real["quality_score"] == 9.2
     assert len((proc_dir / "adaption_cal01.jsonl").read_text(encoding="utf-8").splitlines()) == 500
     assert "test_key_should_not_leak" not in root_ev.read_text(encoding="utf-8")
+
+
+def test_blackout_demo_tour_ui_and_api_steps():
+    """Verify Blackout Demo tour UI elements, JS hooks, CSS pulse/caption styles, and all 6 tour API steps."""
+    index_html = client.get("/").text
+    for elem_id in (
+        "btn-bo-tour",
+        "btn-bo-tour-skip",
+        "btn-bo-tour-stop",
+        "bo-tour-status",
+        "tour-caption-bar",
+        "bo-panel-state",
+        "bo-panel-reliability",
+        "bo-panel-conflicts",
+    ):
+        assert elem_id in index_html
+
+    app_js = client.get("/static/app.js").text
+    assert "BLACKOUT_TOUR_STEPS" in app_js
+    assert "TOUR_STEP_MS = 6000" in app_js
+    assert "fitBounds" in app_js
+    assert "panel-pulse" in app_js
+    assert "setTourUnavailable" in app_js
+
+    style_css = client.get("/static/style.css").text
+    assert ".tour-caption" in style_css
+    assert ".panel-pulse" in style_css
+
+    # Verify all tour stops (CAL01 18->66 and BLIND01 42) respond with live metrics used by the caption
+    for scen, cutoff in (("CAL01", 18), ("CAL01", 30), ("CAL01", 42), ("CAL01", 54), ("CAL01", 66), ("BLIND01", 42)):
+        resp = client.get(f"/api/blackout/checkpoint?scenario={scen}&cutoff={cutoff}")
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["scenario_id"] == scen
+        assert body["cutoff_step"] == cutoff
+        assert "blackout" in body["coverage_counts"]
+        assert "observed" in body["coverage_counts"]
+        assert isinstance(body["conflicts"], list)
+        assert isinstance(body["source_reliability"], list)
+
+
+def test_wind_shift_detection_causal_and_stable():
+    """Verify wind_shift detection on shifts >45 deg, stable silence, and strict available_step <= cutoff guard."""
+    from backend.blackout.service import detect_wind_shift_at_cutoff
+
+    # 1. Synthetic stable wind -> detected False
+    stable_df = pd.DataFrame(
+        {
+            "scenario_id": ["TEST"] * 5,
+            "event_step": [0, 6, 12, 18, 24],
+            "available_step": [1, 7, 13, 19, 25],
+            "wind_toward_deg": [245.0, 250.0, 255.0, 248.0, 252.0],
+        }
+    )
+    res_stable = detect_wind_shift_at_cutoff(stable_df, "TEST", cutoff_step=24)
+    assert res_stable["detected"] is False
+    assert res_stable["step_detected"] is None
+    assert res_stable["delta_deg"] <= 45.0
+
+    # 2. Future shift packet with available_step > cutoff MUST be ignored at cutoff=30
+    shift_df = pd.DataFrame(
+        {
+            "scenario_id": ["TEST"] * 5,
+            "event_step": [0, 6, 12, 24, 30],
+            "available_step": [1, 7, 13, 25, 36],  # step 30 arrives late at 36!
+            "wind_toward_deg": [250.0, 252.0, 248.0, 255.0, 65.0],
+        }
+    )
+    res_before_arrival = detect_wind_shift_at_cutoff(shift_df, "TEST", cutoff_step=30)
+    assert res_before_arrival["detected"] is False
+
+    res_after_arrival = detect_wind_shift_at_cutoff(shift_df, "TEST", cutoff_step=36)
+    assert res_after_arrival["detected"] is True
+    assert res_after_arrival["step_detected"] == 30
+    assert res_after_arrival["delta_deg"] > 45.0
+
+    # 3. API payload includes causal wind_shift & UI assets include alert banner
+    r_cal18 = client.get("/api/blackout/checkpoint?scenario=CAL01&cutoff=18")
+    assert r_cal18.status_code == 200
+    assert r_cal18.json()["wind_shift"]["detected"] is False
+
+    r_b42 = client.get("/api/blackout/checkpoint?scenario=BLIND01&cutoff=42")
+    assert r_b42.status_code == 200
+    ws_b42 = r_b42.json()["wind_shift"]
+    assert ws_b42["detected"] is True
+    assert ws_b42["delta_deg"] > 45.0
+    assert ws_b42["step_detected"] == 27
+
+    assert "bo-wind-shift-banner" in client.get("/").text
+    assert "Wind shift detected:" in client.get("/static/app.js").text
+    assert ".wind-shift-banner" in client.get("/static/style.css").text
