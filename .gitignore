@@ -1,0 +1,21 @@
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Python / IDE
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+dist/
+build/
+*.spec
+wheels/
+
+# Large / raw datasets and local tile caches
+data/blackout/
+data/tiles/
+data/processed/
+outputs/
+results/

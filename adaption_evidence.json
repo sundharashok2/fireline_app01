@@ -1,0 +1,89 @@
+{
+  "utc_timestamp": "2026-12-23T03:32:30Z",
+  "sdk_installed": true,
+  "key_configured": true,
+  "online_mode": true,
+  "allow_run": true,
+  "max_rows": 100,
+  "text_dataset_path": "D:\\ooty-hacks\\fireline_app\\data\\processed\\adaption_cal01.jsonl",
+  "row_count": 500,
+  "text_rows": 500,
+  "dataset_id": "2dbee51b-aaff-4c40-a253-54f153396c52",
+  "output_dataset_id": "65b7f0ae-38e7-4982-844f-284c321e50f1",
+  "estimate": null,
+  "status": "submitted",
+  "run_status": "submitted",
+  "completion_status": null,
+  "evaluation": {
+    "dataset_id": "65b7f0ae-38e7-4982-844f-284c321e50f1",
+    "status": null,
+    "quality": null,
+    "raw_results": null
+  },
+  "quality_score": null,
+  "quality_scores": null,
+  "quality_report": {
+    "cal01_dataset": {
+      "scenario": "CAL01",
+      "checkpoints": [
+        18,
+        30,
+        42,
+        54,
+        66
+      ],
+      "row_count": 500,
+      "blind_rows_included": 0,
+      "leakage_audits": [
+        {
+          "cutoff_step": 18,
+          "thermal_packets_used": 4948,
+          "thermal_max_available_step": 18,
+          "weather_packets_used": 346,
+          "weather_max_available_step": 18
+        },
+        {
+          "cutoff_step": 30,
+          "thermal_packets_used": 7851,
+          "thermal_max_available_step": 30,
+          "weather_packets_used": 517,
+          "weather_max_available_step": 30
+        },
+        {
+          "cutoff_step": 42,
+          "thermal_packets_used": 10666,
+          "thermal_max_available_step": 42,
+          "weather_packets_used": 684,
+          "weather_max_available_step": 42
+        },
+        {
+          "cutoff_step": 54,
+          "thermal_packets_used": 13821,
+          "thermal_max_available_step": 54,
+          "weather_packets_used": 887,
+          "weather_max_available_step": 54
+        },
+        {
+          "cutoff_step": 66,
+          "thermal_packets_used": 17128,
+          "thermal_max_available_step": 66,
+          "weather_packets_used": 1112,
+          "weather_max_available_step": 66
+        }
+      ]
+    }
+  },
+  "errors": [
+    {
+      "stage": "datasets_run_estimate",
+      "error_type": "ConflictError",
+      "error_message": "Error code: 409 - {'statusCode': 409, 'error': 'Conflict', 'message': 'Dataset is still being imported. Poll GET /datasets/{dataset_id}/status and wait until row_count is populated (or status is \"failed\") before starting a run.'}"
+    },
+    {
+      "stage": "datasets_wait_for_completion",
+      "error_type": "DatasetTimeout",
+      "error_message": "Dataset 65b7f0ae-38e7-4982-844f-284c321e50f1 did not complete within 180.0s (last status: running)"
+    }
+  ],
+  "notes": "Adaption run encountered error(s); recorded sanitized diagnostics."
+}

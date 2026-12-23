@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fireline — Wildfire Simulation &amp; AI Dispatch</title>
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Control Panel -->
+    <aside class="sidebar" id="sidebar">
+      <header class="brand">
+        <div class="brand-row">
+          <div>
+            <h1>FIRELINE</h1>
+            <p class="subtitle">Ooty Hacks 2026 · Mission 01 &amp; Blackout</p>
+          </div>
+          <div class="badges">
+            <span id="data-source-badge" class="badge badge-warn" title="Terrain data source">Synthetic terrain</span>
+            <span id="network-badge" class="badge badge-info" title="Connectivity status">Online</span>
+          </div>
+        </div>
+        <div class="mode-tabs">
+          <button id="tab-standard" class="mode-tab active">Standard Sim</button>
+          <button id="tab-blackout" class="mode-tab">Blackout Mode</button>
+        </div>
+      </header>
+
+      <div id="standard-panel">
+
+      <!-- Live Telemetry Cards -->
+      <section class="panel-section">
+        <div class="status-bar">
+          <span class="status-label">Status:</span>
+          <span id="sim-status" class="status-pill status-ready">Ready</span>
+          <span id="wind-live-indicator" class="wind-pill" title="Current wind direction">Wind 45° NE</span>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">Elapsed Time</span>
+            <span class="stat-value" id="stat-time">0 min</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Burned Area</span>
+            <span class="stat-value" id="stat-burned">0.0 ha</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Burning Cells</span>
+            <span class="stat-value" id="stat-burning">0</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Unit Travel</span>
+            <span class="stat-value" id="stat-travel">0.00 km</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Suppressed</span>
+            <span class="stat-value" id="stat-suppressed">0 cells</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Ignition Cell</span>
+            <span class="stat-value" id="stat-ignition">(20, 20)</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Playback Controls -->
+      <section class="panel-section">
+        <div class="btn-row">
+          <button id="btn-run" class="btn btn-primary">Run</button>
+          <button id="btn-pause" class="btn btn-secondary" disabled>Pause</button>
+          <button id="btn-clear" class="btn btn-danger">Clear</button>
+        </div>
+
+        <div class="control-row">
+          <label for="scrubber">Timeline <span id="scrubber-label">0 / 0</span></label>
+          <input type="range" id="scrubber" min="0" max="0" value="0" disabled />
+        </div>
+
+        <div class="control-row">
+          <label for="speed-slider">Playback Speed <span id="speed-val">6 steps/s</span></label>
+          <input type="range" id="speed-slider" min="1" max="25" value="6" />
+        </div>
+      </section>
+
+      <!-- Weather & Terrain Controls -->
+      <section class="panel-section">
+        <h2>Environment &amp; Weather</h2>
+        <div class="control-row">
+          <label for="wind-deg">
+            Wind Direction (Blows Toward)
+            <span id="wind-deg-val">45° (NE)</span>
+          </label>
+          <input type="range" id="wind-deg" min="0" max="359" value="45" />
+        </div>
+
+        <div class="control-row">
+          <label for="wind-speed">Wind Speed <span id="wind-speed-val">20 km/h</span></label>
+          <input type="range" id="wind-speed" min="0" max="60" value="20" />
+        </div>
+
+        <div class="control-row">
+          <label for="dryness">Fuel Dryness <span id="dryness-val">50</span></label>
+          <input type="range" id="dryness" min="0" max="100" value="50" />
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="wind-shift" />
+          <span>Wind shifts +90° at 3 h (step 18)</span>
+        </label>
+      </section>
+
+      <!-- Dispatch & Strategy Controls -->
+      <section class="panel-section">
+        <h2>Firefighting Dispatch</h2>
+        <div class="control-row">
+          <label for="units-count">Fire Units (from Base 32,60) <span id="units-val">4</span></label>
+          <input type="range" id="units-count" min="1" max="10" value="4" />
+        </div>
+
+        <div class="control-row">
+          <label for="strategy-select">Dispatch Strategy</label>
+          <select id="strategy-select">
+            <option value="smart" selected>Smart AI Dispatch (Threat / Distance)</option>
+            <option value="nearest">Nearest Burning Cell</option>
+            <option value="random">Random Patrol (8-step)</option>
+            <option value="none">No Action (Baseline)</option>
+          </select>
+        </div>
+      </section>
+
+      <!-- Map & Overlay Layers -->
+      <section class="panel-section">
+        <h2>Map &amp; Grid Layers</h2>
+        <div class="control-row">
+          <label for="basemap-select">Basemap (shared)</label>
+          <select id="basemap-select">
+            <option value="sat-dark">Satellite (dark blue)</option>
+            <option value="osm">Street map (OpenStreetMap)</option>
+            <option value="sat-natural">Satellite natural</option>
+            <option value="offline-osm">Offline street map (/tiles/osm)</option>
+            <option value="offline-sat">Offline satellite (/tiles/sat)</option>
+            <option value="grid-only">Grid only (no tiles)</option>
+          </select>
+        </div>
+
+        <div class="control-row">
+          <label for="opacity-slider">Overlay Opacity <span id="opacity-val">78%</span></label>
+          <input type="range" id="opacity-slider" min="10" max="100" value="78" />
+        </div>
+
+        <div class="toggles-grid">
+          <label class="checkbox-row">
+            <input type="checkbox" id="toggle-gridlines" checked />
+            <span>100 m Grid Lines</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="toggle-veg" checked />
+            <span>Vegetation</span>
+          </label>
+          <label class="checkbox-row">
+            <input type="checkbox" id="toggle-risk" />
+            <span>Risk Heatmap</span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Benchmark -->
+      <section class="panel-section">
+        <div class="section-head">
+          <h2>Strategy Benchmark</h2>
+          <button id="btn-benchmark" class="btn btn-accent btn-sm">Run 12 Scenarios</button>
+        </div>
+        <div id="benchmark-container" class="benchmark-box">
+          <p class="muted">Compare None, Random, Nearest, and Smart AI across 12 identical ignitions.</p>
+        </div>
+      </section>
+
+      <!-- Incident Commander (Adaption AI Layer) -->
+      <section class="panel-section">
+        <div class="section-head">
+          <h2>Incident Commander</h2>
+          <span id="commander-mode" class="badge badge-info">Adaption-Ready</span>
+        </div>
+        <div id="commander-box" class="commander-box">
+          Click anywhere inside the cyan simulation grid to set ignition, then press <strong>Run</strong>.
+        </div>
+      </section>
+
+      <!-- AI Dispatch Log -->
+      <section class="panel-section">
+        <h2>AI Dispatch Decision Log</h2>
+        <div id="dispatch-log" class="dispatch-log">
+          <p class="muted">No dispatch events yet.</p>
+        </div>
+      </section>
+      </div> <!-- /#standard-panel -->
+
+      <!-- Blackout Bonus Mission Panel -->
+      <div id="blackout-panel" class="hidden">
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>Blackout Controls</h2>
+            <span id="bo-leakage-badge" class="badge badge-ok">Leakage: 0</span>
+          </div>
+          <div class="control-row">
+            <label for="bo-scenario">Scenario</label>
+            <select id="bo-scenario">
+              <option value="CAL01" selected>CAL01 (Calibration)</option>
+              <option value="BLIND01">BLIND01 (Blind Test 1)</option>
+              <option value="BLIND02">BLIND02 (Blind Test 2)</option>
+            </select>
+          </div>
+          <div class="control-row">
+            <label for="bo-cutoff">Checkpoint Step</label>
+            <select id="bo-cutoff">
+              <option value="18" selected>Step 18 (180 min / 3h)</option>
+              <option value="30">Step 30 (300 min / 5h)</option>
+              <option value="42">Step 42 (420 min / 7h)</option>
+              <option value="54">Step 54 (540 min / 9h)</option>
+              <option value="66">Step 66 (660 min / 11h)</option>
+            </select>
+          </div>
+          <div class="control-row">
+            <label for="bo-layer">Display Layer</label>
+            <select id="bo-layer">
+              <option value="p_burning_now" selected>P(burning now)</option>
+              <option value="p_affected_now">P(affected now)</option>
+              <option value="p_new_30">P(new spread +30 min)</option>
+              <option value="p_new_60">P(new spread +60 min)</option>
+              <option value="uncertainty">Uncertainty (Entropy)</option>
+              <option value="coverage">Sensor Coverage / Blackout Zones</option>
+            </select>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="bo-show-blackout-hatch" checked />
+            <span>Highlight blackout &amp; conflict zones</span>
+          </label>
+          <div class="control-row">
+            <label for="bo-basemap">Basemap</label>
+            <select id="bo-basemap">
+              <option value="sat-dark">Satellite (dark blue)</option>
+              <option value="osm">Street map (OpenStreetMap)</option>
+              <option value="sat-natural">Satellite natural</option>
+              <option value="offline-osm">Offline street map (/tiles/osm)</option>
+              <option value="offline-sat">Offline satellite (/tiles/sat)</option>
+              <option value="grid-only">Grid only (no tiles)</option>
+            </select>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h2>Checkpoint State &amp; Coverage</h2>
+          <div class="stats-grid">
+            <div class="stat-card">
+              <span class="stat-label">E[Burning]</span>
+              <span class="stat-value" id="bo-stat-burn">0.0 ha</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">E[New +60m]</span>
+              <span class="stat-value" id="bo-stat-new60">0.0 ha</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Blackout Cells</span>
+              <span class="stat-value" id="bo-stat-blackout">0</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Conflicts</span>
+              <span class="stat-value" id="bo-stat-conflicts">0</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Wind Toward</span>
+              <span class="stat-value" id="bo-stat-wind">0°</span>
+            </div>
+            <div class="stat-card">
+              <span class="stat-label">Packets Used</span>
+              <span class="stat-value" id="bo-stat-packets">0</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <div class="section-head">
+            <h2>Why This Decision?</h2>
+            <span id="bo-briefing-mode" class="badge badge-info">Local Fallback</span>
+          </div>
+          <div id="bo-briefing-box" class="commander-box">Loading Blackout checkpoint...</div>
+        </section>
+
+        <section class="panel-section">
+          <h2>Containment Plan (U1–U6)</h2>
+          <div id="bo-containment-box" class="benchmark-box"></div>
+        </section>
+
+        <section class="panel-section">
+          <h2>Source Reliability (CAL01)</h2>
+          <div id="bo-reliability-box" class="dispatch-log"></div>
+        </section>
+
+        <section class="panel-section">
+          <h2>Detected Sensor Conflicts</h2>
+          <div id="bo-conflicts-box" class="dispatch-log"></div>
+        </section>
+
+        <section class="panel-section">
+          <h2>Ingest Data-Quality Audit</h2>
+          <div id="bo-quality-box" class="benchmark-box"></div>
+        </section>
+      </div>
+    </aside>
+
+    <!-- Full-Height Interactive Map -->
+    <main class="map-wrap">
+      <div id="map"></div>
+
+      <!-- Hover Telemetry Readout -->
+      <div id="hover-hud" class="map-hud">
+        <span class="hud-hint">Click inside cyan box to set ignition · Hover cells for telemetry</span>
+      </div>
+
+      <!-- Compact Legend -->
+      <div class="map-legend">
+        <div class="legend-title">Legend</div>
+        <div class="legend-items">
+          <span><i class="dot dot-fire-new"></i>New Fire</span>
+          <span><i class="dot dot-fire-old"></i>Active Fire</span>
+          <span><i class="dot dot-burned"></i>Burned</span>
+          <span><i class="dot dot-wet"></i>Wet Firebreak</span>
+          <span><i class="dot dot-unit-ready"></i>Unit Ready</span>
+          <span><i class="dot dot-unit-suppress"></i>Suppressing</span>
+          <span><i class="dot dot-unit-cool"></i>Cooldown</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
+  <script src="/static/app.js"></script>
+</body>
+</html>
