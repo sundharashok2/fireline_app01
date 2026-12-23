@@ -287,8 +287,9 @@ def run_simulation(
     seed: int = 42,
     fire_seed: int = 101,
     include_frames: bool = True,
+    max_steps: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Run a full wildfire + firefighting simulation up to MAX_STEPS."""
+    """Run a full wildfire + firefighting simulation up to max_steps (default MAX_STEPS)."""
     n = config.N
     strategy = strategy if strategy in config.STRATEGIES else "smart"
     num_units = max(1, min(config.MAX_UNITS, int(units)))
@@ -358,7 +359,8 @@ def run_simulation(
     dir_tables = _build_dir_tables(terrain, current_wind_deg, float(wind_speed))
     shifted_applied = False
 
-    for step in range(1, config.MAX_STEPS + 1):
+    step_limit = config.MAX_STEPS if max_steps is None else max(1, min(config.MAX_STEPS, int(max_steps)))
+    for step in range(1, step_limit + 1):
         final_step = step
         if wind_shift and step >= 18 and not shifted_applied:
             current_wind_deg = float((wind_deg + 90.0) % 360.0)

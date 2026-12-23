@@ -28,6 +28,8 @@ DEFAULT_WAIT_TIMEOUT_SEC = 120.0
 MAX_WAIT_TIMEOUT_SEC = 300.0
 COLUMN_MAPPING: Dict[str, str] = {"prompt": "prompt", "completion": "completion"}
 _TOKEN_REDACT_RE = re.compile(r"pt_" + r"live_[A-Za-z0-9_\-]+")
+_BEARER_REDACT_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE)
+_SENSITIVE_ENV_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD")
 
 
 def utc_now_iso() -> str:
@@ -36,16 +38,22 @@ def utc_now_iso() -> str:
 
 
 def _redact_secrets(text: str, api_key: str = "") -> str:
-    """Remove any configured key or secret token prefix from text."""
+    """Remove any configured key, sensitive env var values, or bearer/secret tokens from text."""
     out = text
     if api_key and api_key in out:
         out = out.replace(api_key, "[REDACTED]")
-    return _TOKEN_REDACT_RE.sub("[REDACTED]", out)
+    for env_name, env_val in os.environ.items():
+        if len(env_val) >= 8 and any(m in env_name.upper() for m in _SENSITIVE_ENV_MARKERS):
+            if env_val in out:
+                out = out.replace(env_val, "[REDACTED]")
+    out = _TOKEN_REDACT_RE.sub("[REDACTED]", out)
+    out = _BEARER_REDACT_RE.sub(r"\1[REDACTED]", out)
+    return out
 
 
 def _sanitize_error(exc: Exception, api_key: str = "") -> Dict[str, str]:
-    """Return structured exception type/message while ensuring no API key is ever exposed."""
-    msg = _redact_secrets(str(exc), api_key)
+    """Return structured exception type/message while ensuring no API key or stack trace is exposed."""
+    msg = _redact_secrets(str(exc), api_key).splitlines()[0] if str(exc) else type(exc).__name__
     return {
         "error_type": type(exc).__name__,
         "error_message": msg[:500],

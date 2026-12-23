@@ -3,38 +3,79 @@
 from __future__ import annotations
 
 import json
-from typing import List, Optional
-from fastapi import Body, FastAPI, Query
+from typing import Annotated, Literal, Optional, Tuple
+from fastapi import Body, FastAPI, Path as PathParam, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import config, paths
 from .adaption_layer import (
+    _redact_secrets,
     curate_blackout_cal01_with_adaption,
     export_dispatch_training_jsonl,
     fine_tune_dispatch_model_with_adaption,
     generate_commander_briefing,
 )
+from .blackout.ingest import CUTOFF_STEPS
 from .blackout.service import _get_bundle_and_model, get_blackout_checkpoint_payload
 from .sim import run_benchmark, run_simulation
 from .terrain import get_terrain
 
 paths.ensure_data_dirs()
 
+ALLOWED_ORIGINS = [
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+]
+
 app = FastAPI(title="Fireline — Wildfire Simulation & Dispatch", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError):
+    """Return clean 422 Pydantic validation errors without raw inputs or stack traces."""
+    safe_errors = [
+        {
+            "loc": err.get("loc"),
+            "msg": _redact_secrets(str(err.get("msg", "Invalid value"))),
+            "type": err.get("type"),
+        }
+        for err in exc.errors()
+    ]
+    return JSONResponse({"detail": safe_errors}, status_code=422)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_request: Request, _exc: Exception):
+    """Return generic 500 JSON error without stack traces, env vars, or API keys."""
+    return JSONResponse({"error": "Internal server error."}, status_code=500)
+
+
+GridCoord = Annotated[int, Field(ge=0, le=config.N - 1)]
 
 
 class SimulateRequest(BaseModel):
-    ignition: List[int] = Field(default_factory=lambda: [20, 20], min_length=2, max_length=2)
+    ignition: Tuple[GridCoord, GridCoord] = Field(default=(20, 20))
     wind_deg: float = Field(default=45.0, ge=0.0, le=360.0)
     wind_speed: float = Field(default=20.0, ge=0.0, le=120.0)
     wind_shift: bool = False
     dryness: int = Field(default=50, ge=0, le=100)
     units: int = Field(default=4, ge=1, le=config.MAX_UNITS)
-    strategy: str = Field(default="smart")
-    seed: int = Field(default=42)
-    fire_seed: int = Field(default=101)
+    strategy: Literal["none", "random", "nearest", "smart"] = "smart"
+    steps: int = Field(default=config.MAX_STEPS, ge=1, le=config.MAX_STEPS)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+    fire_seed: int = Field(default=101, ge=0, le=2_147_483_647)
 
 
 class BenchmarkRequest(BaseModel):
@@ -43,17 +84,31 @@ class BenchmarkRequest(BaseModel):
     wind_shift: bool = False
     dryness: int = Field(default=50, ge=0, le=100)
     units: int = Field(default=4, ge=1, le=config.MAX_UNITS)
-    seed: int = Field(default=42)
-    fire_seed: int = Field(default=101)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+    fire_seed: int = Field(default=101, ge=0, le=2_147_483_647)
+
+
+class GridQuery(BaseModel):
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+    dryness: int = Field(default=50, ge=0, le=100)
+
+
+class BlackoutCheckpointQuery(BaseModel):
+    scenario: Literal["CAL01", "BLIND01", "BLIND02"] = "CAL01"
+    cutoff: int = Field(default=18, ge=CUTOFF_STEPS[0], le=CUTOFF_STEPS[-1])
+
+    @field_validator("cutoff")
+    @classmethod
+    def validate_cutoff_step(cls, v: int) -> int:
+        if v not in CUTOFF_STEPS:
+            raise ValueError(f"cutoff must be one of {CUTOFF_STEPS}")
+        return v
 
 
 @app.get("/api/grid")
-def get_grid(
-    seed: int = Query(default=42),
-    dryness: int = Query(default=50, ge=0, le=100),
-):
+def get_grid(params: Annotated[GridQuery, Query()]):
     """Return 64x64 grid metadata and flattened vegetation, elevation, moisture, and risk layers."""
-    terrain = get_terrain(seed=seed, dryness=dryness)
+    terrain = get_terrain(seed=params.seed, dryness=params.dryness)
     return {
         "n": config.N,
         "cell_m": config.CELL_M,
@@ -84,6 +139,7 @@ def simulate(req: SimulateRequest):
         seed=req.seed,
         fire_seed=req.fire_seed,
         include_frames=True,
+        max_steps=req.steps,
     )
     res["commander"] = generate_commander_briefing(
         res,
@@ -125,10 +181,11 @@ def export_sft(req: SimulateRequest, submit_fine_tune: bool = Query(default=Fals
         seed=req.seed,
         fire_seed=req.fire_seed,
         include_frames=False,
+        max_steps=req.steps,
     )
     out_path = export_dispatch_training_jsonl(res)
     payload = {
-        "exported_path": str(out_path),
+        "exported_path": f"data/processed/{out_path.name}",
         "examples": len(res.get("decision_log", [])) or 1,
     }
     if submit_fine_tune:
@@ -142,7 +199,7 @@ def pipeline_status():
     def _read_json(p):
         if p.is_file():
             try:
-                return json.loads(p.read_text(encoding="utf-8"))
+                return json.loads(_redact_secrets(p.read_text(encoding="utf-8")))
             except Exception:
                 return None
         return None
@@ -155,15 +212,14 @@ def pipeline_status():
 
 
 @app.get("/api/blackout/checkpoint")
-def blackout_checkpoint(
-    scenario: str = Query(default="CAL01"),
-    cutoff: int = Query(default=18),
-):
+def blackout_checkpoint(params: Annotated[BlackoutCheckpointQuery, Query()]):
     """Return reconstructed Blackout probabilities, coverage, reliability, conflicts, and containment plan."""
     try:
-        return get_blackout_checkpoint_payload(scenario=scenario, cutoff=cutoff)
-    except FileNotFoundError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=404)
+        return get_blackout_checkpoint_payload(
+            scenario=params.scenario, cutoff=params.cutoff
+        )
+    except FileNotFoundError:
+        return JSONResponse({"error": "Required Blackout dataset files are missing."}, status_code=404)
 
 
 @app.post("/api/blackout/adaption-curate")
@@ -191,7 +247,11 @@ def serve_index():
 
 
 @app.get("/tiles/sat/{z}/{x}/{y}.jpg")
-def serve_offline_sat_tile(z: int, x: int, y: int):
+def serve_offline_sat_tile(
+    z: int = PathParam(ge=0, le=22),
+    x: int = PathParam(ge=0),
+    y: int = PathParam(ge=0),
+):
     """Serve cached offline Esri World Imagery JPEG tile."""
     tile_path = paths.TILES_DIR / "sat" / str(z) / str(x) / f"{y}.jpg"
     if not tile_path.is_file():

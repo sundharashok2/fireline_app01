@@ -31,14 +31,14 @@ def main() -> None:
         return
 
     paths.ensure_data_dirs()
-    host = os.environ.get("HOST", "127.0.0.1")
+    host = os.environ.get("HOST", "127.0.0.1").strip() or "127.0.0.1"
     port = int(os.environ.get("PORT", "8000"))
     url = f"http://{host}:{port}"
 
     if os.environ.get("FIRELINE_NO_BROWSER", "0") != "1":
         threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
 
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    uvicorn.run(app, host=host, port=port, reload=False, log_level="info")
 
 
 if __name__ == "__main__":
