@@ -187,3 +187,10 @@ python run_app.py                                   # Start FastAPI server & ope
 python -m backend.blackout.run_all --step predict   # Generate deterministic BLIND01/BLIND02 prediction CSVs
 python scripts/adaption_evidence.py                 # Build CAL01 JSONL & run Adaption estimate-only audit
 ```
+
+---
+
+## 10. Security Notes
+- **Local-Only Tool & No Auth by Design:** `run_app.py` binds to `127.0.0.1:8000` with `reload=False`, and FastAPI CORS restricts cross-origin requests strictly to `http://127.0.0.1:8000` and `http://localhost:8000`. There is no login or multi-user authentication because Fireline is designed as a single-user local decision-support workstation.
+- **Secrets Only in `.env`:** Optional `ADAPTION_API_KEY` and `ADAPTION_MODEL` settings are loaded strictly from environment variables or a gitignored `.env` file via `python-dotenv`, never committed to code and automatically redacted from errors and API responses.
+- **Input Validation & Safe Error Responses:** All simulation and Blackout API parameters (grid coordinates `0–63`, wind speed `0–120` km/h, wind direction `0–360°`, unit counts `1–10`, step limits `1–220`, and allowed Blackout scenarios/checkpoints) are enforced via Pydantic validation returning HTTP `422` on invalid input. Unhandled exceptions return generic JSON error messages without stack traces, environment variables, or API keys.
