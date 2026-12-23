@@ -9,9 +9,9 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Left Control Panel -->
+    <!-- Left Control Panel / Mobile Bottom Sheet -->
     <aside class="sidebar" id="sidebar">
-      <header class="brand">
+      <header class="brand" id="app-header">
         <div class="brand-row">
           <div>
             <h1>FIRELINE</h1>
@@ -28,6 +28,12 @@
         </div>
       </header>
 
+      <div id="controls-drawer" class="controls-drawer">
+        <button id="drawer-handle" class="drawer-handle" type="button" aria-expanded="false" aria-controls="drawer-content">
+          <span class="drawer-grip" aria-hidden="true"></span>
+          <span id="drawer-handle-label">Controls</span>
+        </button>
+        <div id="drawer-content" class="drawer-content">
       <div id="standard-panel">
 
       <!-- Live Telemetry Cards -->
@@ -318,6 +324,8 @@
           <div id="bo-quality-box" class="benchmark-box"></div>
         </section>
       </div>
+        </div> <!-- /#drawer-content -->
+      </div> <!-- /#controls-drawer -->
     </aside>
 
     <!-- Full-Height Interactive Map -->
@@ -333,16 +341,19 @@
       <div id="tour-caption-bar" class="tour-caption hidden" aria-live="polite"></div>
 
       <!-- Compact Legend -->
-      <div class="map-legend">
-        <div class="legend-title">Legend</div>
-        <div class="legend-items">
-          <span><i class="dot dot-fire-new"></i>New Fire</span>
-          <span><i class="dot dot-fire-old"></i>Active Fire</span>
-          <span><i class="dot dot-burned"></i>Burned</span>
-          <span><i class="dot dot-wet"></i>Wet Firebreak</span>
-          <span><i class="dot dot-unit-ready"></i>Unit Ready</span>
-          <span><i class="dot dot-unit-suppress"></i>Suppressing</span>
-          <span><i class="dot dot-unit-cool"></i>Cooldown</span>
+      <div id="map-legend" class="map-legend">
+        <button id="legend-toggle" class="legend-toggle" type="button" aria-expanded="false" aria-controls="legend-body">Legend</button>
+        <div id="legend-body" class="legend-body">
+          <div class="legend-title">Legend</div>
+          <div class="legend-items">
+            <span><i class="dot dot-fire-new"></i>New Fire</span>
+            <span><i class="dot dot-fire-old"></i>Active Fire</span>
+            <span><i class="dot dot-burned"></i>Burned</span>
+            <span><i class="dot dot-wet"></i>Wet Firebreak</span>
+            <span><i class="dot dot-unit-ready"></i>Unit Ready</span>
+            <span><i class="dot dot-unit-suppress"></i>Suppressing</span>
+            <span><i class="dot dot-unit-cool"></i>Cooldown</span>
+          </div>
         </div>
       </div>
     </main>

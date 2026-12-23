@@ -20,6 +20,8 @@ html, body {
   margin: 0;
   padding: 0;
   height: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
   background: var(--bg);
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
@@ -29,7 +31,9 @@ html, body {
 .app-shell {
   display: flex;
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  width: 100%;
+  max-width: 100%;
   overflow: hidden;
 }
 
@@ -38,6 +42,7 @@ html, body {
   width: 370px;
   min-width: 340px;
   height: 100vh;
+  height: 100dvh;
   overflow-y: auto;
   background: var(--panel);
   border-right: 1px solid var(--border);
@@ -45,6 +50,26 @@ html, body {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.controls-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-content {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.drawer-handle {
+  display: none;
+}
+
+.legend-toggle {
+  display: none;
 }
 
 .brand h1 {
@@ -333,7 +358,14 @@ select {
   position: relative;
   flex: 1;
   height: 100vh;
+  height: 100dvh;
+  min-width: 0;
   background: #060b16;
+}
+
+.benchmark-box {
+  overflow-x: auto;
+  max-width: 100%;
 }
 
 #map {
@@ -353,6 +385,8 @@ select {
 }
 
 .sim-area-label {
+  display: inline-block;
+  width: max-content;
   background: rgba(6, 11, 22, 0.86);
   border: 1px solid #22d3ee;
   color: #22d3ee;
@@ -571,25 +605,246 @@ select {
   gap: 10px;
 }
 
-/* Responsive layout: panel stacks under map on small screens */
-@media (max-width: 900px) {
-  .app-shell {
-    flex-direction: column-reverse;
-    height: auto;
-    overflow: auto;
+/* Tablet / Medium (700px - 1099px): narrower sidebar */
+@media (min-width: 700px) and (max-width: 1099px) {
+  .sidebar {
+    width: 280px;
+    min-width: 250px;
+    padding: 10px 10px 24px;
   }
 
-  .map-wrap {
+  .brand h1 {
+    font-size: 17px;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tour-caption {
+    max-width: calc(100% - 210px);
+    font-size: 11px;
+  }
+}
+
+/* Mobile (< 700px): full-screen map, top mode tabs, bottom sheet/drawer */
+@media (max-width: 699px) {
+  .app-shell {
+    display: block;
+    position: relative;
     width: 100%;
-    height: 62vh;
-    min-height: 360px;
+    height: 100vh;
+    height: 100dvh;
+    overflow: hidden;
   }
 
   .sidebar {
+    display: contents;
+  }
+
+  .brand {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 960;
+    background: rgba(17, 24, 39, 0.96);
+    backdrop-filter: blur(6px);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 10px;
+  }
+
+  .brand h1 {
+    font-size: 16px;
+  }
+
+  .subtitle {
+    display: none;
+  }
+
+  .badges {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .mode-tabs {
+    margin-top: 6px;
+  }
+
+  .mode-tab {
+    min-height: 44px;
+    font-size: 12px;
+  }
+
+  .map-wrap {
+    position: fixed;
+    inset: 0;
     width: 100%;
-    min-width: 0;
-    height: auto;
-    border-right: none;
-    border-top: 1px solid var(--border);
+    height: 100vh;
+    height: 100dvh;
+  }
+
+  #map .leaflet-top {
+    top: 98px;
+  }
+
+  /* Bottom sheet / drawer */
+  .controls-drawer {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 950;
+    background: var(--panel);
+    border-top: 1px solid var(--cyan);
+    border-radius: 12px 12px 0 0;
+    box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.65);
+    max-height: 70vh;
+    max-height: 70dvh;
+    gap: 0;
+  }
+
+  .drawer-handle {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    width: 100%;
+    min-height: 46px;
+    background: #141e33;
+    color: var(--cyan);
+    border: none;
+    border-radius: 12px 12px 0 0;
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+    padding: 6px 12px;
+    flex-shrink: 0;
+  }
+
+  .drawer-grip {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.55);
+  }
+
+  .drawer-content {
+    display: none;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    max-height: calc(70vh - 46px);
+    max-height: calc(70dvh - 46px);
+    padding: 10px 10px 20px;
+  }
+
+  .controls-drawer.open .drawer-content {
+    display: flex;
+  }
+
+  /* >= 44px touch targets & full-width dropdowns */
+  .btn,
+  .btn-sm,
+  select {
+    min-height: 44px;
+    font-size: 13px;
+  }
+
+  select {
+    width: 100%;
+    display: block;
+  }
+
+  input[type="range"] {
+    min-height: 44px;
+    padding: 10px 0;
+  }
+
+  .checkbox-row {
+    min-height: 44px;
+  }
+
+  .checkbox-row input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+  }
+
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Collapsible Legend toggle */
+  .map-legend {
+    bottom: 56px;
+    right: 10px;
+    padding: 0;
+    pointer-events: auto;
+    background: transparent;
+    border: none;
+  }
+
+  .legend-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    min-width: 68px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.92);
+    color: var(--cyan);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  }
+
+  .legend-body {
+    display: none;
+    margin-bottom: 6px;
+    background: rgba(15, 23, 42, 0.94);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+
+  .map-legend.open {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: flex-end;
+  }
+
+  .map-legend.open .legend-body {
+    display: block;
+  }
+
+  /* Tap-to-show HUD tooltip on mobile */
+  .map-hud {
+    display: none;
+    top: 102px;
+    left: 52px;
+    right: 10px;
+    max-width: calc(100% - 62px);
+    font-size: 11px;
+    pointer-events: auto;
+  }
+
+  .map-hud.hud-visible {
+    display: block;
+  }
+
+  .tour-caption {
+    bottom: 56px;
+    left: 10px;
+    right: 88px;
+    max-width: none;
+    font-size: 11px;
+    padding: 6px 9px;
   }
 }

@@ -109,6 +109,11 @@
     boWindShiftBanner: document.getElementById("bo-wind-shift-banner"),
     boWindShiftText: document.getElementById("bo-wind-shift-text"),
     boWindShiftArrows: document.getElementById("bo-wind-shift-arrows"),
+    controlsDrawer: document.getElementById("controls-drawer"),
+    drawerHandle: document.getElementById("drawer-handle"),
+    drawerHandleLabel: document.getElementById("drawer-handle-label"),
+    mapLegend: document.getElementById("map-legend"),
+    legendToggle: document.getElementById("legend-toggle"),
   };
 
   // Offscreen 512x512 canvas (8 px per cell)
@@ -150,14 +155,14 @@
       url: "/tiles/osm/{z}/{x}/{y}.png",
       attr: "Offline Cached OSM Tiles",
       darkFilter: false,
-      minZoom: 12,
+      minNativeZoom: 12,
       maxNativeZoom: 17,
     },
     "offline-sat": {
       url: "/tiles/sat/{z}/{x}/{y}.jpg",
       attr: "Tiles &copy; Esri World Imagery",
       darkFilter: true,
-      minZoom: 12,
+      minNativeZoom: 12,
       maxNativeZoom: 17,
     },
     "grid-only": {
@@ -241,9 +246,72 @@
         attribution: cfg.attr,
       };
       if (cfg.minZoom !== undefined) layerOpts.minZoom = cfg.minZoom;
+      if (cfg.minNativeZoom !== undefined) layerOpts.minNativeZoom = cfg.minNativeZoom;
       if (cfg.maxNativeZoom !== undefined) layerOpts.maxNativeZoom = cfg.maxNativeZoom;
       activeTileLayer = L.tileLayer(cfg.url, layerOpts).addTo(map);
     }
+  }
+
+  function fitMapToAOI(animate = false) {
+    if (!map || !state.bounds) return;
+    map.invalidateSize({ pan: false });
+    const isMobile = window.innerWidth < 700;
+    map.fitBounds(state.bounds, {
+      paddingTopLeft: isMobile ? [8, 96] : [26, 48],
+      paddingBottomRight: isMobile ? [8, 54] : [26, 26],
+      animate: Boolean(animate),
+    });
+  }
+
+  function updateHudAtLatLng(latlng, showOnMobile = false) {
+    if (showOnMobile && el.hoverHud) {
+      el.hoverHud.classList.add("hud-visible");
+    }
+    if (state.mode === "blackout" && state.blackoutData) {
+      const cell = latLngToCellBlackout(latlng.lat, latlng.lng);
+      if (!cell) {
+        el.hoverHud.innerHTML = '<span class="hud-hint">Outside Blackout area</span>';
+        return;
+      }
+      const [cx, cy] = cell;
+      const n = state.blackoutData.n;
+      const idx = cy * n + cx;
+      const cid = `C${String(idx).padStart(4, "0")}`;
+      const pb = Math.round((state.blackoutData.p_burning_now[idx] || 0) * 100);
+      const pa = Math.round((state.blackoutData.p_affected_now[idx] || 0) * 100);
+      const pn3 = Math.round((state.blackoutData.p_new_30[idx] || 0) * 100);
+      const pn6 = Math.round((state.blackoutData.p_new_60[idx] || 0) * 100);
+      const unc = Math.round((state.blackoutData.uncertainty[idx] || 0) * 100);
+      const covCode = state.blackoutData.coverage[idx];
+      const covTxt = covCode === 0 ? '<span style="color:#94a3b8">BLACKOUT</span>' : covCode === 2 ? '<span style="color:#f43f5e;font-weight:700">CONFLICT</span>' : '<span style="color:#34d399">Observed</span>';
+      const burnTag = state.blackoutData.burnable[idx] ? "" : " · <b>ROCK</b>";
+      el.hoverHud.innerHTML =
+        `<b>${cid} (${cx}, ${cy})</b>${burnTag} · P(burn)=<b>${pb}%</b> · P(aff)=<b>${pa}%</b> · ` +
+        `+30m=<b>${pn3}%</b> · +60m=<b>${pn6}%</b> · Unc=<b>${unc}%</b> · ${covTxt}`;
+      return;
+    }
+
+    const cell = latLngToCell(latlng.lat, latlng.lng);
+    if (!cell) {
+      el.hoverHud.innerHTML = '<span class="hud-hint">Outside simulation bounds · Tap/click inside cyan box</span>';
+      return;
+    }
+    const [cx, cy] = cell;
+    const idx = cy * state.grid.n + cx;
+    const vegId = state.grid.veg[idx];
+    const elev = state.grid.elev[idx];
+    const moist = Math.round(state.grid.moist[idx] * 100);
+    const risk = Math.round(state.grid.risk[idx] * 100);
+
+    let fireStatus = "Unburned";
+    if (state.cellState[idx] === 1) fireStatus = '<span style="color:#fb923c;font-weight:700">Burning</span>';
+    else if (state.cellState[idx] === 2) fireStatus = '<span style="color:#94a3b8">Burned</span>';
+    else if (state.wetSet.has(idx)) fireStatus = '<span style="color:#38bdf8">Wetted Firebreak</span>';
+
+    el.hoverHud.innerHTML =
+      `<b>Cell (${cx}, ${cy})</b> · ${latlng.lat.toFixed(4)}, ${latlng.lng.toFixed(4)} · ` +
+      `Veg: <b>${VEG_NAMES[vegId]}</b> · Elev: <b>${elev.toFixed(0)} m</b> · ` +
+      `Moist: <b>${moist}%</b> · Risk: <b>${risk}%</b> · ${fireStatus}`;
   }
 
   function initMap(grid) {
@@ -254,7 +322,10 @@
     map = L.map("map", {
       zoomControl: true,
       preferCanvas: true,
-    }).fitBounds(bounds, { padding: [26, 26] });
+      zoomSnap: 0.25,
+      minZoom: 10,
+    });
+    fitMapToAOI(false);
 
     // Default to offline basemap automatically when navigator.onLine is false
     const defaultBasemap = navigator.onLine ? "sat-dark" : "offline-sat";
@@ -293,6 +364,7 @@
       icon: L.divIcon({
         className: "",
         html: '<div class="sim-area-label">SIMULATION AREA · 6.4 x 6.4 km · 64 x 64 cells</div>',
+        iconSize: null,
         iconAnchor: [0, 22],
       }),
     }).addTo(map);
@@ -312,6 +384,7 @@
       icon: L.divIcon({
         className: "",
         html: '<div class="base-marker">BASE (32,60)</div>',
+        iconSize: null,
         iconAnchor: [34, 10],
       }),
     }).addTo(map);
@@ -328,14 +401,21 @@
       }),
     }).addTo(map);
 
-    // Map click -> set ignition point (standard mode only)
+    // Map click/tap -> set ignition point (standard) and show tap-to-inspect HUD
     map.on("click", function (evt) {
-      if (state.mode !== "standard") return;
+      if (state.mode !== "standard") {
+        updateHudAtLatLng(evt.latlng, true);
+        return;
+      }
       const cell = latLngToCell(evt.latlng.lat, evt.latlng.lng);
-      if (!cell) return;
+      if (!cell) {
+        updateHudAtLatLng(evt.latlng, true);
+        return;
+      }
       const [cx, cy] = cell;
       const idx = cy * state.grid.n + cx;
       if (state.grid.veg[idx] === 0) {
+        el.hoverHud.classList.add("hud-visible");
         el.hoverHud.innerHTML = `<span style="color:#fbbf24">Cell (${cx}, ${cy}) is Water/Rock — select a flammable cell.</span>`;
         return;
       }
@@ -345,55 +425,12 @@
       if (!state.playing && state.simData) {
         clearSimulation();
       }
+      updateHudAtLatLng(evt.latlng, true);
     });
 
     // Hover telemetry readout
     map.on("mousemove", function (evt) {
-      if (state.mode === "blackout" && state.blackoutData) {
-        const cell = latLngToCellBlackout(evt.latlng.lat, evt.latlng.lng);
-        if (!cell) {
-          el.hoverHud.innerHTML = '<span class="hud-hint">Outside Blackout area</span>';
-          return;
-        }
-        const [cx, cy] = cell;
-        const n = state.blackoutData.n;
-        const idx = cy * n + cx;
-        const cid = `C${String(idx).padStart(4, "0")}`;
-        const pb = Math.round((state.blackoutData.p_burning_now[idx] || 0) * 100);
-        const pa = Math.round((state.blackoutData.p_affected_now[idx] || 0) * 100);
-        const pn3 = Math.round((state.blackoutData.p_new_30[idx] || 0) * 100);
-        const pn6 = Math.round((state.blackoutData.p_new_60[idx] || 0) * 100);
-        const unc = Math.round((state.blackoutData.uncertainty[idx] || 0) * 100);
-        const covCode = state.blackoutData.coverage[idx];
-        const covTxt = covCode === 0 ? '<span style="color:#94a3b8">BLACKOUT</span>' : covCode === 2 ? '<span style="color:#f43f5e;font-weight:700">CONFLICT</span>' : '<span style="color:#34d399">Observed</span>';
-        const burnTag = state.blackoutData.burnable[idx] ? "" : " · <b>ROCK</b>";
-        el.hoverHud.innerHTML =
-          `<b>${cid} (${cx}, ${cy})</b>${burnTag} · P(burn)=<b>${pb}%</b> · P(aff)=<b>${pa}%</b> · ` +
-          `+30m=<b>${pn3}%</b> · +60m=<b>${pn6}%</b> · Unc=<b>${unc}%</b> · ${covTxt}`;
-        return;
-      }
-
-      const cell = latLngToCell(evt.latlng.lat, evt.latlng.lng);
-      if (!cell) {
-        el.hoverHud.innerHTML = '<span class="hud-hint">Outside simulation bounds · Click inside cyan box to set ignition</span>';
-        return;
-      }
-      const [cx, cy] = cell;
-      const idx = cy * state.grid.n + cx;
-      const vegId = state.grid.veg[idx];
-      const elev = state.grid.elev[idx];
-      const moist = Math.round(state.grid.moist[idx] * 100);
-      const risk = Math.round(state.grid.risk[idx] * 100);
-
-      let fireStatus = "Unburned";
-      if (state.cellState[idx] === 1) fireStatus = '<span style="color:#fb923c;font-weight:700">Burning</span>';
-      else if (state.cellState[idx] === 2) fireStatus = '<span style="color:#94a3b8">Burned</span>';
-      else if (state.wetSet.has(idx)) fireStatus = '<span style="color:#38bdf8">Wetted Firebreak</span>';
-
-      el.hoverHud.innerHTML =
-        `<b>Cell (${cx}, ${cy})</b> · ${evt.latlng.lat.toFixed(4)}, ${evt.latlng.lng.toFixed(4)} · ` +
-        `Veg: <b>${VEG_NAMES[vegId]}</b> · Elev: <b>${elev.toFixed(0)} m</b> · ` +
-        `Moist: <b>${moist}%</b> · Risk: <b>${risk}%</b> · ${fireStatus}`;
+      updateHudAtLatLng(evt.latlng, false);
     });
   }
 
@@ -967,9 +1004,7 @@
     const ok = await loadBlackoutCheckpoint();
     if (!ok || !state.tourRunning || token !== state.tourToken) return;
 
-    if (map && state.bounds) {
-      map.fitBounds(state.bounds, { padding: [26, 26], animate: true });
-    }
+    fitMapToAOI(true);
 
     const bo = state.blackoutData;
     if (bo && el.tourCaptionBar) {
@@ -1199,6 +1234,7 @@
     state.mode = newMode;
     stopPlayback();
     stopBlackoutTour(true);
+    if (el.hoverHud) el.hoverHud.classList.remove("hud-visible");
     const isBo = newMode === "blackout";
     el.tabStandard.classList.toggle("active", !isBo);
     el.tabBlackout.classList.toggle("active", isBo);
@@ -1213,9 +1249,44 @@
       if (ignitionMarker) ignitionMarker.setLatLng(cellToLatLng(state.ignition[0], state.ignition[1]));
       clearSimulation();
     }
+    requestAnimationFrame(function () {
+      fitMapToAOI(false);
+    });
   }
 
   function wireControls() {
+    if (el.drawerHandle && el.controlsDrawer) {
+      el.drawerHandle.addEventListener("click", function () {
+        const isOpen = el.controlsDrawer.classList.toggle("open");
+        el.drawerHandle.setAttribute("aria-expanded", String(isOpen));
+        if (el.drawerHandleLabel) {
+          el.drawerHandleLabel.textContent = isOpen ? "Controls ▼" : "Controls ▲";
+        }
+      });
+    }
+
+    if (el.legendToggle && el.mapLegend) {
+      el.legendToggle.addEventListener("click", function () {
+        const isOpen = el.mapLegend.classList.toggle("open");
+        el.legendToggle.setAttribute("aria-expanded", String(isOpen));
+      });
+    }
+
+    if (el.hoverHud) {
+      el.hoverHud.addEventListener("click", function () {
+        el.hoverHud.classList.remove("hud-visible");
+      });
+    }
+
+    let resizeTimer = null;
+    function onViewportChange() {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(function () {
+        fitMapToAOI(false);
+      }, 120);
+    }
+    window.addEventListener("resize", onViewportChange);
+    window.addEventListener("orientationchange", onViewportChange);
     el.tabStandard.addEventListener("click", () => switchMode("standard"));
     el.tabBlackout.addEventListener("click", () => switchMode("blackout"));
     el.boScenario.addEventListener("change", loadBlackoutCheckpoint);
