@@ -326,3 +326,79 @@ def test_adaption_curate_and_commander_with_mocked_client(monkeypatch, tmp_path)
     assert brief_err["error"]["error_type"] == "TimeoutError"
     assert "fake_unit_test_key_xyz" not in brief_err["error"]["error_message"]
     assert "[REDACTED]" in brief_err["error"]["error_message"]
+
+
+def test_security_cors_validation_and_safe_errors(monkeypatch):
+    """Verify strict CORS, Pydantic 422 range validation, no secret/traceback leaks, and run_app defaults."""
+    import uvicorn
+    import run_app
+    from backend import main as bmain
+
+    # 1. CORS restricted to 127.0.0.1:8000 and localhost:8000
+    r_ok1 = client.get("/api/grid", headers={"Origin": "http://127.0.0.1:8000"})
+    assert r_ok1.status_code == 200
+    assert r_ok1.headers.get("access-control-allow-origin") == "http://127.0.0.1:8000"
+
+    r_ok2 = client.get("/api/grid", headers={"Origin": "http://localhost:8000"})
+    assert r_ok2.status_code == 200
+    assert r_ok2.headers.get("access-control-allow-origin") == "http://localhost:8000"
+
+    r_bad_origin = client.get("/api/grid", headers={"Origin": "https://evil.example.com"})
+    assert r_bad_origin.headers.get("access-control-allow-origin") is None
+
+    # 2. Pydantic 422 validation on /api/simulate, /api/grid, and /api/blackout/checkpoint
+    invalid_sim_payloads = [
+        {"ignition": [-1, 20]},
+        {"ignition": [64, 20]},
+        {"ignition": [20, 64]},
+        {"ignition": [20]},
+        {"wind_deg": -5.0},
+        {"wind_deg": 361.0},
+        {"wind_speed": -1.0},
+        {"wind_speed": 200.0},
+        {"units": 0},
+        {"units": 11},
+        {"steps": 0},
+        {"steps": 221},
+        {"strategy": "invalid_strategy"},
+    ]
+    for bad in invalid_sim_payloads:
+        resp = client.post("/api/simulate", json=bad)
+        assert resp.status_code == 422, f"Expected 422 for {bad}, got {resp.status_code}"
+        assert "Traceback" not in resp.text
+
+    assert client.get("/api/grid?dryness=101").status_code == 422
+    assert client.get("/api/blackout/checkpoint?scenario=EVIL&cutoff=18").status_code == 422
+    assert client.get("/api/blackout/checkpoint?scenario=CAL01&cutoff=25").status_code == 422
+    assert client.get("/api/blackout/checkpoint?scenario=CAL01&cutoff=999").status_code == 422
+
+    # 3. Unhandled errors never expose stack traces, env vars, or API keys
+    secret_marker = "SECRET_ENV_VALUE_SHOULD_NEVER_LEAK"
+    monkeypatch.setenv("ADAPTION_API_KEY", secret_marker)
+
+    def boom(**_kwargs):
+        raise RuntimeError(f"Traceback internal failure with {secret_marker}")
+
+    monkeypatch.setattr(bmain, "run_simulation", boom)
+    non_raising_client = TestClient(app, raise_server_exceptions=False)
+    err_resp = non_raising_client.post("/api/simulate", json={"ignition": [20, 20]})
+    assert err_resp.status_code == 500
+    assert err_resp.json() == {"error": "Internal server error."}
+    assert secret_marker not in err_resp.text
+    assert "Traceback" not in err_resp.text
+
+    # 4. run_app.py defaults to host 127.0.0.1 and reload=False
+    captured = {}
+
+    def fake_uvicorn_run(app_arg, **kwargs):
+        captured.update(kwargs)
+
+    monkeypatch.delenv("HOST", raising=False)
+    monkeypatch.delenv("PORT", raising=False)
+    monkeypatch.setenv("FIRELINE_NO_BROWSER", "1")
+    monkeypatch.setattr(uvicorn, "run", fake_uvicorn_run)
+    monkeypatch.setattr("sys.argv", ["run_app.py"])
+    run_app.main()
+    assert captured["host"] == "127.0.0.1"
+    assert captured["reload"] is False
+
